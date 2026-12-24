@@ -1,0 +1,234 @@
+﻿<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Migrador IPAM</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='ip-review-2') }}">
+</head>
+<body>
+<header><div class="wrap head"><div class="brand"><span class="brand-icon">⇄</span> Migrador IPAM</div><span class="local"><i></i> Ambiente local</span></div></header>
+<main class="wrap {% if report %}workspace{% endif %}">
+  <div class="intro">
+    <p class="eyebrow">PHPIPAM → NETBOX</p>
+    <h1>Migração de IPAM</h1>
+    <p>Configure as APIs no arquivo .env.migrator ou informe os dados abaixo para simular e importar.</p>
+  </div>
+  <div class="configuration-area">
+  <form method="post" id="migration" {% if operation.running %}class="busy" aria-busy="true"{% endif %}>
+    <input type="hidden" name="request_id" value="{{ request_id }}">
+    <input type="hidden" name="plan_id" value="{{ plan_id }}">
+    <input type="hidden" name="selection_revision" value="{{ selection_revision }}">
+    <details class="connection-panel" {% if not report %}open{% endif %}>
+      <summary><span><strong>Conexões das APIs</strong><small>{{ values.php_url or 'phpIPAM' }} → {{ values.netbox_url or 'NetBox' }}</small></span><span class="connection-edit">Editar conexões</span></summary>
+    <div class="grid">
+      <section class="card">
+        <div class="card-head"><div class="app-icon source">P</div><div><p class="eyebrow">ORIGEM</p><h2>phpIPAM</h2></div></div>
+        <label>URL da instalação<input type="url" name="php_url" placeholder="https://phpipam.empresa.local" value="{{ values.php_url }}" required></label>
+        <label>App ID<input name="php_app" placeholder="migracao" value="{{ values.php_app }}" required></label>
+        <label>Token da API <small>Opcional</small><input type="password" name="php_token" value="{{ values.php_token }}" placeholder="{{ 'Token configurado' if configured.php_token else 'Token da API' }}" autocomplete="off"></label>
+        <div class="divider"><span>Ou autenticação por usuário</span></div>
+        <div class="pair"><label>Usuário<input name="php_user" value="{{ values.php_user }}" autocomplete="off"></label><label>Senha<input name="php_password" type="password" value="{{ values.php_password }}" placeholder="{{ 'Senha configurada' if configured.php_password else '' }}" autocomplete="off"></label></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><div class="app-icon destination">N</div><div><p class="eyebrow">DESTINO</p><h2>NetBox</h2></div></div>
+        <label>URL da instalação<input type="url" name="netbox_url" placeholder="https://netbox.empresa.local" value="{{ values.netbox_url }}" required></label>
+        <label>Token da API<input type="password" name="netbox_token" value="{{ values.netbox_token }}" placeholder="{{ 'Token configurado' if configured.netbox_token else 'Token v1 ou v2' }}" {% if not configured.netbox_token %}required{% endif %} autocomplete="off"></label>
+        <div class="scope"><h3>Dados incluídos</h3><ul><li>Customers → Tenants e seus vínculos</li><li>VRFs e domínios L2</li><li>VLANs e grupos de VLAN</li><li>Prefixos IPv4 e IPv6</li><li>Endereços IP, hostname e comentários</li></ul></div>
+      </section>
+    </div>
+    </details>
+    {% if automatic_rules is defined %}
+    <details class="automatic-policy" {% if not report %}open{% endif %}>
+      <summary><strong>Regras automáticas de correção</strong><small>Aplicadas durante a simulação. Você revisa o plano antes de gravar.</small></summary>
+      <div class="automatic-rule-list">
+        {% for key, label in automatic_rules.items() %}<label class="check"><input type="checkbox" name="automatic_rules" value="{{ key }}" {% if key in selected_automatic_rules %}checked{% endif %}> {{ label }}</label>{% endfor %}
+      </div>
+    </details>
+    {% endif %}
+    <section class="actions">
+      <div><label class="check"><input type="checkbox" name="verify" {% if values.verify %}checked{% endif %}> Validar certificados TLS</label><p class="muted">A simulação consulta as duas APIs. A importação cria registros ausentes e os vínculos de Tenant previstos.</p></div>
+      <div class="buttons"><button type="submit" name="action" value="preview" class="{{ 'secondary' if report else 'primary' }}" {% if operation.running %}disabled{% endif %}>{{ 'Nova simulação' if report else 'Simular migração' }}</button></div>
+    </section>
+  </form>
+  <section class="lab-actions {% if report %}compact-lab{% endif %}" aria-labelledby="lab-title">
+    <div>
+      <h3 id="lab-title">Restaurar laboratório Docker</h3>
+      <p class="muted">Restaure os dados do snapshot e preserve os acessos atuais às APIs do phpIPAM e do NetBox.</p>
+      {% if not baseline_available %}<p class="muted">O snapshot baseline não está disponível.</p>{% endif %}
+    </div>
+    <form method="post" action="{{ url_for('restore_lab') }}" id="restore-lab">
+      <input type="hidden" name="csrf" value="{{ restore_csrf }}">
+      <input type="hidden" name="request_id" value="{{ request_id }}">
+      <input type="hidden" name="confirmed" value="no">
+      <button type="submit" class="restore-button" {% if not baseline_available or operation.running %}disabled{% endif %}>Restaurar snapshot</button>
+    </form>
+  </section>
+  </div>
+  <div id="loading" class="notice operation-notice" role="status" aria-live="polite" data-running="{{ 'true' if operation.running else 'false' }}" {% if not operation.running %}hidden{% endif %}>
+    <span class="operation-spinner" aria-hidden="true"></span>
+    <div class="operation-body">
+      <strong>Operação em andamento</strong>
+      <p id="operation-message">{{ operation.message or 'Iniciando a operação…' }}</p>
+      <div class="operation-progress">
+        <div class="progress-label"><span id="progress-count">Preparando a operação</span><strong id="progress-percent"></strong></div>
+        <progress id="operation-progress" aria-label="Progresso da operação" max="100"></progress>
+      </div>
+      <small>Você pode recarregar a página. O resultado será exibido quando a operação terminar.</small>
+    </div>
+  </div>
+  {% for category, message in get_flashed_messages(with_categories=true) %}
+  <div class="notice {{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</div>
+  {% endfor %}
+  {% if restore_message %}<div class="notice success" role="status">{{ restore_message }}</div>{% endif %}
+  {% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
+  {% if report and not error %}
+  {% macro number(value) %}{{ '{:,}'.format(value).replace(',', '.') }}{% endmacro %}
+  <section class="results" id="results">
+    <div class="results-head"><div><p class="eyebrow">{{ 'SIMULAÇÃO' if mode == 'preview' else 'IMPORTAÇÃO' }}</p><h2>{{ 'Plano de migração' if mode == 'preview' else 'Resultado da migração' }}</h2></div><span class="report-state {{ 'preview-state' if mode == 'preview' else 'error-state' if report.totals.errors or report.totals.blocked else 'complete-state' }}">{{ 'Prévia das alterações' if mode == 'preview' else 'Execução com pendências' if report.totals.errors or report.totals.blocked else 'Execução concluída' }}</span></div>
+    <div class="report-stats">
+      <div class="report-stat"><span>Registros phpIPAM</span><strong data-total="source">{{ number(report.totals.source) }}</strong></div>
+      <div class="report-stat"><span>NetBox {{ 'atual' if mode == 'preview' else 'antes da importação' }}</span><strong data-total="current">{{ number(report.totals.current) }}</strong></div>
+      <div class="report-stat report-matched"><span>Correspondentes existentes</span><strong data-total="matched">{{ number(report.totals.matched) }}</strong></div>
+      <div class="report-stat report-create"><span>{{ 'Objetos a criar' if mode == 'preview' else 'Objetos criados' }}</span><strong data-total="create">{{ number(report.totals.create) }}</strong></div>
+      <div class="report-stat report-link"><span>{{ 'Objetos a vincular' if mode == 'preview' else 'Objetos vinculados' }}</span><strong data-total="links">{{ number(report.totals.links) }}</strong></div>
+      <div class="report-stat report-update"><span>{{ 'Objetos a atualizar' if mode == 'preview' else 'Objetos atualizados' }}</span><strong data-total="updates">{{ number(report.totals.updates) }}</strong></div>
+      <div class="report-stat report-errors"><span>Erros / bloqueios</span><strong><span data-total="errors">{{ number(report.totals.errors) }}</span> <small>/</small> <span data-total="blocked">{{ number(report.totals.blocked) }}</span></strong></div>
+    </div>
+    {% if mode == 'preview' %}
+    <div class="selection-bar" id="selection-bar">
+      <div class="selection-summary"><span class="selection-indicator"></span><div><strong><span id="selected-total">{{ number(report.totals.selected) }}</span> de {{ number(report.totals.selectable) }} selecionados</strong><p><span id="discarded-total">{{ number(report.totals.discarded) }}</span> descartados · <span id="selection-status" role="status" aria-live="polite">Seleção salva</span></p></div></div>
+      <div class="selection-actions"><button id="selection-retry" class="secondary" type="button" hidden>Tentar novamente</button><button id="select-all" class="secondary" type="button">Selecionar todos</button><button id="discard-all" class="secondary" type="button">Descartar todos</button><button id="execute-plan" type="submit" form="migration" name="action" value="execute" class="primary" {% if not can_execute or not report.review.ready or not (report.totals.create or report.totals.links or report.totals.updates) %}disabled{% endif %}>Iniciar migração <span>→</span></button></div>
+    </div>
+    {% endif %}
+    {% if mode == 'preview' %}
+    {% if automatic_rules is defined %}<section class="automatic-result" id="automatic-result"><div><h3>Correções automáticas</h3><p id="automatic-summary" class="muted" role="status"></p></div><button id="apply-automatic-rules" type="button" class="secondary">Aplicar regras selecionadas</button></section>{% endif %}
+    <section class="review-workflow" id="review-workflow" aria-labelledby="review-heading">
+      <div class="review-header"><div><h3 id="review-heading">Revisão antes da importação</h3><p class="muted">Resolva uma causa por vez. O plano e os vínculos são recalculados após cada decisão.</p></div><span id="review-state" class="review-state" role="status"></span></div>
+      <div id="review-problem" aria-live="polite"></div>
+      <div id="review-navigation" class="review-navigation"><button type="button" class="secondary" id="review-prev">← Anterior</button><span id="review-position"></span><button type="button" class="secondary" id="review-next">Próximo →</button></div>
+    </section>
+    {% endif %}
+    <div class="report-section-heading"><h3>Objetos por categoria</h3><p class="muted">Clique em uma linha para abrir seus objetos. Use a caixa de seleção para incluir ou descartar toda a categoria.</p></div>
+    <div class="summary-scroll">
+      <table class="object-summary {% if mode == 'preview' %}selection-enabled{% endif %}">
+        <thead><tr>{% if mode == 'preview' %}<th class="selection-column">Incluir</th>{% endif %}<th>phpIPAM → NetBox</th><th>Origem</th><th>NetBox {{ 'atual' if mode == 'preview' else 'antes' }}</th><th>Compatíveis</th><th>{{ 'A criar' if mode == 'preview' else 'Criados' }}</th><th>{{ 'A vincular' if mode == 'preview' else 'Vinculados' }}</th><th>{{ 'A atualizar' if mode == 'preview' else 'Atualizados' }}</th><th>Erros</th><th>Bloqueados</th><th>Descartados</th><th>{{ 'NetBox previsto' if mode == 'preview' else 'NetBox após' }}</th></tr></thead>
+        <tbody id="summary-body"></tbody>
+        <tfoot id="summary-total"></tfoot>
+      </table>
+    </div>
+    <p class="report-note">Compatíveis são objetos únicos já existentes ou associados. Atualizações e vínculos alteram registros existentes conforme o plano revisado.</p>
+    <section class="mask-section" id="mask-section" {% if not report.mask_conflicts %}hidden{% endif %}><div class="report-section-heading"><h3>IPs duplicados com máscaras diferentes</h3><p class="muted">Escolha a sub-rede correta para os IPs repetidos na mesma VRF. Apenas as cópias duplicadas serão afetadas pela seleção.</p></div><div id="mask-groups" class="mask-groups"></div></section>
+    <section class="issue-section" id="issue-section" {% if not report.issues %}hidden{% endif %}><div><h3>Causas para revisão</h3><p class="muted">Selecione uma causa para localizar os registros e consultar as orientações de correção.</p></div><div id="issue-groups" class="issue-groups"></div></section>
+    <section class="root-section" id="root-section" {% if not report.roots %}hidden{% endif %}><div class="report-section-heading"><h3>Causas-raiz e impacto</h3><p class="muted">Organizados pela quantidade de erros causados. Abra um objeto para resolver o conflito ou consulte seus dependentes.</p></div><div class="root-scroll"><table class="root-table"><thead><tr><th>Objeto responsável</th><th>Causa</th><th>Erros dependentes</th><th>Total</th><th></th></tr></thead><tbody id="root-body"></tbody></table></div></section>
+    <div class="report-section-heading detail-heading" id="report-details"><div><h3>Detalhes dos objetos</h3><p class="muted">Compare os campos originais, a conversão prevista e os dados existentes no NetBox.</p></div><button id="download" type="button" class="secondary">Exportar filtrados CSV</button></div>
+    <div class="report-filters">
+      <label>Tipo de objeto<select id="report-kind"><option value="all">Todos os tipos</option>{% for item in report.summary %}<option value="{{ item.kind }}">{{ item.kind }}</option>{% endfor %}</select></label>
+      <label>Customer / Tenant<select id="report-customer"><option value="all">Todos os customers</option>{% for customer in report.customers %}<option value="{{ customer.id }}">{{ customer.name }}</option>{% endfor %}</select></label>
+      <label>Situação<select id="report-status"><option value="all">Todos da origem</option>{% if mode == 'preview' %}<option value="actions">Ações selecionadas</option>{% endif %}<option value="{{ 'Planejado' if mode == 'preview' else 'Criado' }}">{{ 'A criar' if mode == 'preview' else 'Criados' }}</option><option value="compatible">Já existentes</option><option value="{{ 'Vincular' if mode == 'preview' else 'Vinculado' }}">{{ 'Vincular Tenant' if mode == 'preview' else 'Tenant vinculado' }}</option><option value="{{ 'Atualizar' if mode == 'preview' else 'Atualizado' }}">{{ 'A atualizar' if mode == 'preview' else 'Atualizados' }}</option><option value="Associado">Associados</option><option value="Reutilizado">Reutilizados</option><option value="Erro">Com erro</option><option value="Bloqueado">Bloqueados</option><option value="Descartado">Descartados</option><option value="Ignorado">Ignorados</option><option value="Somente NetBox">Somente NetBox</option></select></label>
+      <label>Causa<select id="report-issue"><option value="all">Todas as causas</option></select></label>
+      <label class="report-search">Pesquisar<input id="report-search" type="search" placeholder="Customer, Tenant, IP, VLAN ou erro"></label>
+      <button type="button" class="secondary clear-filters" id="report-clear">Limpar filtros</button>
+    </div>
+    <div id="impact-filter" class="impact-filter" hidden><span id="impact-filter-label"></span><button id="clear-impact" type="button" class="detail-button">Limpar impacto ×</button></div>
+    {% if mode == 'preview' %}<div class="bulk-actions"><div><button id="select-filtered" type="button" class="secondary">Incluir filtrados</button><button id="discard-filtered" type="button" class="secondary">Descartar filtrados</button><button id="update-filtered" type="button" class="secondary">Revisar em lote</button><button id="clear-resolutions" type="button" class="secondary">Limpar resoluções</button></div><span id="filtered-selection" class="muted"></span></div>{% endif %}
+    <div class="detail-table-scroll"><table class="object-detail" id="report"><thead><tr>{% if mode == 'preview' %}<th class="selection-column"><input type="checkbox" id="select-page" aria-label="Selecionar todos os objetos desta página"></th>{% endif %}<th class="source-column">phpIPAM · Origem</th><th class="arrow-column" aria-label="Conversão"></th><th class="target-column">NetBox · Destino</th><th class="state-column">Situação</th><th class="action-column">Detalhes</th></tr></thead><tbody id="report-body"></tbody></table></div>
+    <div class="report-pagination"><span id="report-range" aria-live="polite"></span><div class="pagination-controls"><label for="report-page-size">Por página<select id="report-page-size"><option>25</option><option selected>50</option><option>100</option></select></label><button id="report-prev" type="button" class="secondary" aria-label="Página anterior">←</button><span id="report-page"></span><button id="report-next" type="button" class="secondary" aria-label="Próxima página">→</button></div></div>
+    <noscript><p>Habilite o JavaScript para filtrar e consultar os detalhes dos registros.</p></noscript>
+    <dialog id="object-dialog" class="object-dialog" aria-labelledby="object-dialog-title">
+      <div class="dialog-heading"><div><button type="button" class="detail-button" id="object-dialog-back" hidden>← Voltar ao objeto</button><p class="eyebrow" id="object-dialog-type"></p><h2 id="object-dialog-title"></h2></div><button type="button" class="secondary" id="object-dialog-close" aria-label="Fechar detalhes">Fechar</button></div>
+      <p id="object-dialog-message" class="dialog-message"></p>
+      <div id="object-dialog-issue" class="dialog-issue" hidden></div>
+      <div id="object-dialog-impact" class="dialog-impact" hidden></div>
+      <div id="object-dialog-resolution" class="dialog-resolution" hidden></div>
+      <div id="object-dialog-dependencies" class="dialog-dependencies" hidden></div>
+      <div id="object-dialog-fields" class="comparison-fields"></div>
+      <div class="dialog-footer">{% if mode == 'preview' %}<button type="button" id="dialog-selection" class="secondary" hidden>Descartar objeto</button><button type="button" id="dialog-review" class="secondary">Voltar à revisão →</button>{% endif %}<a id="object-netbox-link" class="secondary detail-link" target="_blank" rel="noopener noreferrer" hidden>Ver objeto no NetBox ↗</a></div>
+    </dialog>
+    <script type="application/json" id="report-data">{{ report|tojson }}</script>
+    <script type="application/json" id="report-netbox-url">{{ values.netbox_url|tojson }}</script>
+    <script type="application/json" id="report-plan">{{ {'preview': mode == 'preview', 'plan_id': plan_id, 'revision': selection_revision, 'excluded': excluded, 'resolutions': resolutions, 'csrf': restore_csrf, 'can_execute': can_execute, 'selection_url': url_for('update_selection')}|tojson }}</script>
+    <script id="report-script" data-delete-url="{{ duplicate_delete_url|default('') }}" src="{{ url_for('static', filename='report.js', v='ip-review-3') }}" defer></script>
+  </section>
+  {% endif %}
+  <footer>phpIPAM → NetBox · Migração por API REST</footer>
+</main>
+<script src="{{ url_for('static', filename='operation.js') }}"></script>
+<script>
+const form = document.getElementById('migration');
+const restoreForm = document.getElementById('restore-lab');
+const loading = document.getElementById('loading');
+const operationMessage = document.getElementById('operation-message');
+const execute = document.getElementById('execute-plan');
+if (location.port === '5000' && location.hash === '#receber-plano' && window.opener) {
+  const source = window.opener;
+  const origin = 'http://127.0.0.1:5001';
+  window.addEventListener('message', event => {
+    if (event.origin !== origin || event.source !== source || event.data?.type !== 'ipam-decisions') return;
+    const data = event.data.data;
+    if (data?.version !== 1 || !Array.isArray(data.excluded) || !data.resolutions) return;
+    sessionStorage.setItem('ipam-transferred-plan', JSON.stringify(data));
+    history.replaceState(null, '', location.pathname);
+    const notice = document.createElement('div');
+    notice.className = 'notice success';
+    notice.textContent = 'Decisões recebidas. Após a simulação, clique em Reaplicar decisões salvas.';
+    form.before(notice);
+    window.opener = null;
+  });
+  source.postMessage('ipam-ready', origin);
+}
+if (!document.getElementById('report-data') && sessionStorage.getItem('ipam-transferred-plan')) {
+  const notice = document.createElement('div');
+  notice.className = 'notice success';
+  notice.textContent = 'Há decisões salvas nesta aba. Após a simulação, use Reaplicar decisões salvas.';
+  form.before(notice);
+}
+let submitting = loading.dataset.running === 'true';
+form.addEventListener('input', event => { if (event.target.name === 'automatic_rules') return; form.dataset.connectionDirty = 'true'; if (execute) execute.disabled = true; });
+form.addEventListener('submit', event => {
+  if (submitting) { event.preventDefault(); return; }
+  if (event.submitter?.value === 'execute' && (execute?.disabled || !confirm('Executar o plano selecionado?\n' + (execute.dataset.confirmation || 'Os objetos selecionados serão migrados.')))) {
+    event.preventDefault(); return;
+  }
+  submitting = true;
+  loading.hidden = false;
+  operationMessage.textContent = 'Iniciando a operação…';
+  form.classList.add('busy');
+  restoreForm.querySelector('button').disabled = true;
+  setTimeout(() => { form.querySelectorAll('button').forEach(button => { button.disabled = true; }); if (execute) execute.disabled = true; }, 0);
+});
+restoreForm.addEventListener('submit', event => {
+  if (submitting) { event.preventDefault(); return; }
+  const confirmed = confirm('Restaurar phpIPAM e NetBox para o snapshot anterior aos testes? Os acessos atuais às APIs serão preservados. Os bancos atuais ficarão disponíveis para recuperação.');
+  if (!confirmed) {
+    event.preventDefault();
+    return;
+  }
+  submitting = true;
+  restoreForm.elements.confirmed.value = 'yes';
+  operationMessage.textContent = 'Restaurando os dois bancos e reiniciando o laboratório…';
+  loading.hidden = false;
+  form.classList.add('busy');
+  form.querySelectorAll('button').forEach(button => { button.disabled = true; });
+  if (execute) execute.disabled = true;
+  restoreForm.querySelector('button').disabled = true;
+});
+async function pollOperation() {
+  try {
+    const response = await fetch('{{ url_for("operation_status") }}', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Não foi possível consultar a operação');
+    const status = await response.json();
+    if (!status.running) { window.location.reload(); return; }
+    renderOperationProgress(status);
+  } catch (error) {
+    renderOperationProgress({message:'Reconectando ao servidor para acompanhar a operação…'});
+  }
+  setTimeout(pollOperation, 1200);
+}
+if (submitting) {
+  renderOperationProgress({message:operationMessage.textContent, progress:{{ operation.progress|default(none)|tojson }}});
+  pollOperation();
+}
+</script>
+</body>
+</html>

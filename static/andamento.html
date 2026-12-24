@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Andamento da migração</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="wrap">
+    <div class="intro"><h1>Andamento da migração</h1></div>
+    <div class="operation-notice notice">
+      <div class="operation-body">
+        <p id="operation-message" role="status">Consultando a operação…</p>
+        <div class="operation-progress">
+          <div class="progress-label"><span id="progress-count"></span><strong id="progress-percent"></strong></div>
+          <progress id="operation-progress" max="100" aria-label="Progresso da operação"></progress>
+        </div>
+        <a href="/">Abrir o migrador e consultar o resultado</a>
+      </div>
+    </div>
+  </main>
+  <script src="operation.js"></script>
+  <script>
+    async function poll() {
+      try {
+        const response = await fetch('/operation-status', {cache:'no-store'});
+        if (!response.ok) throw Error();
+        const status = await response.json();
+        if (!status.running) {
+          document.getElementById('operation-message').textContent = 'Nenhuma operação em andamento.';
+          document.querySelector('.operation-progress').hidden = true;
+          return;
+        }
+        renderOperationProgress(status);
+      } catch {
+        renderOperationProgress({message:'Reconectando ao servidor…'});
+      }
+      setTimeout(poll, 1200);
+    }
+    poll();
+  </script>
+</body>
+</html>

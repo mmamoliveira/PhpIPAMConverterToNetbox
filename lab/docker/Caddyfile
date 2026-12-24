@@ -1,0 +1,10 @@
+{
+    auto_https disable_redirects
+    skip_install_trust
+    default_sni 127.0.0.1
+}
+
+https://127.0.0.1, https://localhost {
+    tls internal
+    reverse_proxy phpipam:80
+}

@@ -1,0 +1,138 @@
+﻿name: ipam-migration-lab
+services:
+  netbox:
+    image: netboxcommunity/netbox:v4.1.10
+    environment: &netbox-env
+      DB_HOST: netbox-db
+      DB_NAME: ${NETBOX_ACTIVE_DATABASE:-netbox}
+      DB_USER: netbox
+      DB_PASSWORD: ${NETBOX_DB_PASSWORD}
+      REDIS_HOST: netbox-redis
+      REDIS_CACHE_HOST: netbox-redis-cache
+      REDIS_DATABASE: ${NETBOX_ACTIVE_REDIS_DB:-0}
+      REDIS_CACHE_DATABASE: ${NETBOX_ACTIVE_REDIS_DB:-1}
+      REDIS_PASSWORD: ${NETBOX_REDIS_PASSWORD}
+      REDIS_CACHE_PASSWORD: ${NETBOX_REDIS_PASSWORD}
+      SECRET_KEY: ${NETBOX_SECRET_KEY}
+      ALLOWED_HOSTS: localhost 127.0.0.1
+      SKIP_SUPERUSER: "false"
+      SUPERUSER_NAME: admin
+      SUPERUSER_EMAIL: admin@example.local
+      SUPERUSER_PASSWORD: ${NETBOX_ADMIN_PASSWORD}
+      SUPERUSER_API_TOKEN: ${NETBOX_API_TOKEN}
+      RELEASE_CHECK_URL: ""
+    depends_on:
+      netbox-db:
+        condition: service_healthy
+      netbox-redis:
+        condition: service_healthy
+      netbox-redis-cache:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8010:8080"
+    volumes:
+      - netbox-media:/opt/netbox/netbox/media
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/login/ > /dev/null"]
+      interval: 15s
+      timeout: 5s
+      start_period: 120s
+      retries: 20
+    restart: unless-stopped
+  netbox-worker:
+    image: netboxcommunity/netbox:v4.1.10
+    environment:
+      <<: *netbox-env
+      SKIP_SUPERUSER: "true"
+    depends_on:
+      netbox:
+        condition: service_healthy
+    command: ["/opt/netbox/venv/bin/python", "/opt/netbox/netbox/manage.py", "rqworker"]
+    volumes:
+      - netbox-media:/opt/netbox/netbox/media
+    restart: unless-stopped
+  netbox-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: netbox
+      POSTGRES_USER: netbox
+      POSTGRES_PASSWORD: ${NETBOX_DB_PASSWORD}
+    volumes:
+      - netbox-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netbox -d netbox"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  netbox-redis:
+    image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${NETBOX_REDIS_PASSWORD}
+    command: ["sh", "-c", "redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    healthcheck: &redis-health
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - netbox-redis:/data
+    restart: unless-stopped
+  netbox-redis-cache:
+    image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${NETBOX_REDIS_PASSWORD}
+    command: ["sh", "-c", "redis-server --requirepass \"$$REDIS_PASSWORD\""]
+    healthcheck: *redis-health
+    restart: unless-stopped
+  phpipam:
+    image: phpipam/phpipam-www:v1.8.3
+    environment:
+      IPAM_DATABASE_HOST: phpipam-db
+      IPAM_DATABASE_NAME: ${PHPIPAM_ACTIVE_DATABASE:-phpipam}
+      IPAM_DATABASE_USER: phpipam
+      IPAM_DATABASE_PASS: ${PHPIPAM_DB_PASSWORD}
+      TZ: America/Sao_Paulo
+      IPAM_DISABLE_INSTALLER: '1'
+      IPAM_TRUST_X_FORWARDED: 'true'
+    volumes:
+      - ./docker/phpipam-config.php:/phpipam/config.docker.php:ro
+    depends_on:
+      phpipam-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8011:80"
+    restart: unless-stopped
+  phpipam-https:
+    image: caddy:2-alpine
+    ports:
+      - "127.0.0.1:8443:443"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - phpipam-tls-data:/data
+      - phpipam-tls-config:/config
+    depends_on:
+      - phpipam
+    restart: unless-stopped
+  phpipam-db:
+    image: mariadb:10.11
+    environment:
+      MARIADB_DATABASE: phpipam
+      MARIADB_USER: phpipam
+      MARIADB_PASSWORD: ${PHPIPAM_DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${PHPIPAM_ROOT_PASSWORD}
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - phpipam-mariadb:/var/lib/mysql
+    restart: unless-stopped
+volumes:
+  netbox-media:
+  netbox-postgres:
+  netbox-redis:
+  phpipam-mariadb:
+  phpipam-tls-data:
+  phpipam-tls-config:
