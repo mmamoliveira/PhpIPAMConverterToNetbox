@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!requirements.txt
+!app.py
+!migration.py
+!docker_entrypoint.py
+!templates/
+!templates/**
+!static/
+!static/**

@@ -2,25 +2,105 @@
 
 Aplicação Flask local para migrar dados de IPAM usando as APIs REST.
 
-## Executar no Windows
+## Executar com Docker no Windows ou Linux
 
-Requer Python 3.10 ou superior. No PowerShell, a partir desta pasta:
+Para rodar em outra máquina, instale o Docker Desktop no Windows ou o Docker Engine no Linux e tenha o Python 3.10 ou superior disponível no host. Inicie o Docker e [baixe o projeto](#1-baixar-o-código). O setup usa a biblioteca padrão do Python e instala as dependências do migrador dentro da imagem.
+
+Na raiz do projeto, opcionalmente copie `.env.migrator.example` para `.env.migrator` e preencha as [conexões](#configuração-das-apis-do-migrador). Também é possível informar as credenciais pela tela inicial.
+
+**Windows com PowerShell**
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe app.py
+py -3 setup.py --check
+py -3 setup.py
 ```
 
-Abra http://127.0.0.1:5000 no navegador.
+**Linux**
+
+```sh
+python3 setup.py --check
+python3 setup.py
+```
+
+O comando `--check` identifica o sistema operacional, verifica as portas locais e lista as portas publicadas pelo Docker. Ele mostra o mapeamento previsto sem criar a imagem nem iniciar o container. O comando sem opções constrói a imagem `ipam-migrator:local`, inicia o container `ipam-migrator` e verifica se a aplicação respondeu. Abra a URL exibida no terminal.
+
+| Opção | Efeito |
+|---|---|
+| Sem opção | Usa a primeira porta livre entre 5000 e 5099. Se o migrador já estiver ativo, reutiliza a porta atual. |
+| `--port 5050` | Solicita exatamente a porta 5050. Se estiver ocupada, o setup informa o conflito e encerra. |
+| `--config caminho/.env.migrator` | Monta um arquivo de configuração específico em modo somente leitura. |
+| `--lab` | Conecta o migrador à rede do laboratório Docker já iniciado. |
+| `--stop` | Para o container do migrador. Exporte as decisões antes de parar, pois o plano da sessão fica em memória. |
+
+O acesso é publicado somente em `127.0.0.1`. Por exemplo, se 5000 e 5001 estiverem ocupadas, a próxima porta livre poderá ser `http://127.0.0.1:5002`, encaminhada para a porta 5000 do container. Para atualizar a imagem depois de alterar o código, execute o setup com `--stop` e depois sem opções.
+
+### Conectar ao laboratório local
+
+O setup identifica automaticamente as URLs locais nas portas 8010, 8011 e 8443 do laboratório em `.env.migrator`. Para preenchê-las manualmente na interface, inicie com `--lab`. O laboratório deve estar ativo na rede `ipam-migration-lab_default`. O migrador mantém os endereços e o certificado HTTPS do phpIPAM e usa a rede interna para conectar os serviços. O setup publica apenas a porta do migrador.
+
+Para instalações externas, informe URLs acessíveis pelo container. Use o nome DNS ou o endereço de rede do servidor. As credenciais e os certificados permanecem fora da imagem. No Docker, execute a restauração do laboratório pelo host com `python lab/snapshot_lab.py restore --name baseline` conforme o [guia do laboratório](lab/README.md). O botão de restauração fica indisponível no container.
+
+## Instalar em outra máquina sem Docker
+
+O migrador roda na sua estação e acessa o phpIPAM e o NetBox pelas APIs REST. Para conectar instalações existentes, basta ter acesso de rede às duas URLs e credenciais válidas. O Docker é opcional e serve para montar o [laboratório local](lab/README.md).
+
+### 1. Baixar o código
+
+Instale o Git e o Python 3.10 ou superior com pip. O repositório é privado. Autentique o Git com uma conta que tenha acesso ou baixe o ZIP pelo menu **Code → Download ZIP** no GitHub e extraia a pasta.
+
+```sh
+git clone https://github.com/mmamoliveira/PhpIPAMConverterToNetbox.git
+cd PhpIPAMConverterToNetbox
+```
+
+Execute os próximos comandos na pasta que contém `app.py` e `requirements.txt`.
+
+### 2. Instalar as dependências
+
+**Windows com PowerShell**
+
+```powershell
+py -3 --version
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.migrator.example .env.migrator
+notepad .env.migrator
+```
+
+Se o comando `py` estiver indisponível, use `python` após verificar a versão com `python --version`.
+
+**Linux ou macOS**
+
+```sh
+python3 --version
+python3 -m venv .venv
+./.venv/bin/python -m pip install -r requirements.txt
+cp .env.migrator.example .env.migrator
+```
+
+Edite `.env.migrator` com seu editor de texto. Copie o modelo apenas na primeira instalação para preservar as configurações existentes.
+
+### 3. Configurar as conexões
+
+Preencha o [arquivo de configuração](#configuração-das-apis-do-migrador) ou informe as conexões na tela inicial. Se preferir preencher tudo pela interface, pule a cópia do modelo. Mantenha os arquivos com credenciais na máquina local.
+
+### 4. Iniciar a aplicação
+
+No Windows, execute `.\.venv\Scripts\python.exe app.py`. No Linux ou macOS, execute `./.venv/bin/python app.py`.
+
+Abra [http://127.0.0.1:5000](http://127.0.0.1:5000) no navegador da mesma máquina. Mantenha o terminal aberto. Para encerrar, aguarde o fim da operação e pressione **Ctrl + C**. Nas próximas vezes, basta repetir o comando de início.
+
+Para verificar a instalação sem acessar os bancos, execute `.\.venv\Scripts\python.exe -m unittest discover -s tests` no Windows ou `./.venv/bin/python -m unittest discover -s tests` no Linux ou macOS.
 
 ## Utilização
 
-1. No phpIPAM, habilite a API e crie uma aplicação com acesso de leitura aos dados desejados. Informe a URL base (sem /api), App ID e token ou usuário e senha.
-2. No NetBox, crie um token com permissões de leitura e criação dos modelos Tenancy e IPAM, além de alteração dos objetos que receberão vínculos de Tenant. Informe a URL base (sem /api) e o token.
-3. Mantenha a verificação TLS habilitada para certificados válidos.
-4. Clique em **Simular migração** e revise os resultados.
-5. Clique em **Iniciar migração** para criar os objetos ausentes. O resultado pode ser exportado em CSV.
+1. No phpIPAM, habilite a API e crie uma aplicação com acesso de leitura. Informe o App ID e o token ou o usuário e a senha.
+2. No NetBox, use um token com leitura de Tenancy e IPAM para simular. Para importar, conceda também criação e alteração dos tipos previstos no plano. A revisão de vínculos de IP consulta os equipamentos e máquinas virtuais correspondentes.
+3. Confira as URLs, mantenha a validação TLS ativada e clique em **Simular migração**. A simulação consulta as APIs e prepara as alterações no plano.
+4. Revise as correções automáticas, resolva as pendências e confira as quantidades de criações, vínculos, atualizações e descartes. Use **Exportar decisões** para guardar o plano. Em outra máquina, faça uma nova simulação com as mesmas conexões e use **Importar decisões**.
+5. Quando a revisão estiver concluída, clique em **Iniciar migração** e confira a confirmação. A aplicação revalida o plano antes de gravar. Acompanhe o progresso na tela e exporte o resultado em CSV.
+
+**Exclusão de IPs duplicados** é uma ação separada no NetBox. A confirmação de exclusão é executada imediatamente, inclusive durante a revisão. Confira o equipamento e a interface antes de confirmar.
 
 ## Conversão
 
@@ -38,7 +118,7 @@ Tags conhecidas de estado são convertidas para os estados correspondentes quand
 
 O migrador cria os objetos em ordem de dependência. A identificação de existentes usa RD (ou nome) para VRFs, slug para grupos, grupo + VID para VLANs, VRF + CIDR para prefixos e VRF + IP para endereços. Correspondências ambíguas ou com divergência nas relações principais são exibidas como erro. Os customers são migrados primeiro como Tenants. Cada vínculo explícito de customer_id é resolvido para o Tenant correto. Objetos existentes sem Tenant recebem a vinculação indicada pela origem, mediante o plano da simulação. Um objeto já vinculado a outro Tenant é sinalizado como conflito. A execução pode continuar após falhas por registro e ser repetida após corrigir os problemas.
 
-Dispositivos, interfaces, sites, DNS, permissões e campos personalizados não são migrados nesta versão. Pastas são registradas como ignoradas e sua hierarquia é preservada em comentários quando associada a prefixos.
+Dispositivos, interfaces, sites, zonas DNS, permissões e campos personalizados não são migrados nesta versão. O hostname é tratado no campo DNS do endereço IP. Pastas são registradas como ignoradas e sua hierarquia é preservada em comentários quando associada a prefixos.
 
 A simulação utiliza consultas de leitura às duas APIs e valida os limites de campos, o formato DNS, os nomes únicos de VLAN por grupo, os IPs duplicados e as relações de dependência de acordo com as regras implementadas para o NetBox 4.1.10. A execução revalida o plano com o inventário atual antes de enviar alterações. Permissões, configurações específicas e mudanças simultâneas ainda podem produzir rejeições da API.
 
@@ -49,26 +129,27 @@ A simulação utiliza consultas de leitura às duas APIs e valida os limites de 
 
 ## Laboratório Docker
 
-Todos os arquivos do laboratório estão em [lab/](lab/README.md), incluindo Compose, configuração, scripts de importação e snapshots.
+O diretório [lab/](lab/README.md) contém o Compose, um modelo de configuração e os scripts de restauração. Os bancos, snapshots, certificados e arquivos de credenciais ficam fora do Git. Para usar o laboratório em outra máquina, configure o Docker e forneça seus próprios backups localmente. O botão **Restaurar snapshot** depende de um snapshot `baseline` criado nesse laboratório.
 
 ## Configuração das APIs do migrador
 
 O arquivo `.env.migrator` contém somente as conexões da aplicação Flask. O arquivo `lab/.env` é dedicado ao laboratório Docker.
 
 ```dotenv
-PHPIPAM_URL=http://127.0.0.1:8011
+PHPIPAM_URL=https://phpipam.exemplo.local
+PHPIPAM_CA_BUNDLE=
 PHPIPAM_APP_ID=migracao
 PHPIPAM_TOKEN=
 PHPIPAM_USER=
 PHPIPAM_PASSWORD=
 
-NETBOX_URL=http://127.0.0.1:8010
+NETBOX_URL=https://netbox.exemplo.local
 NETBOX_TOKEN=
 
 VERIFY_TLS=true
 ```
 
-Informe as credenciais válidas das instâncias atuais. No phpIPAM, preencha o token ou utilize usuário e senha para que o migrador obtenha um token dinâmico. No NetBox, informe um token de API com permissões de leitura, criação e alteração dos objetos que receberão vínculos de Tenant. As URLs são as URLs base das instalações, sem o sufixo `/api`.
+Substitua as URLs de exemplo pelos endereços das instalações, sem o sufixo `/api`. Use `127.0.0.1` apenas quando o serviço estiver na mesma máquina que o migrador. No phpIPAM, preencha `PHPIPAM_APP_ID` e `PHPIPAM_TOKEN` ou use `PHPIPAM_USER` e `PHPIPAM_PASSWORD` com o token vazio. O token do NetBox vai em `NETBOX_TOKEN`. Para uma autoridade certificadora interna do phpIPAM, informe o caminho do certificado público em `PHPIPAM_CA_BUNDLE`.
 
 A página carrega os valores automaticamente ao abrir. As credenciais configuradas no arquivo são utilizadas pelo Flask no servidor e os campos de senha exibem um indicador de configuração. Os valores preenchidos manualmente no formulário têm prioridade. Após modificar o arquivo, recarregue a página e faça uma nova simulação.
 
@@ -107,9 +188,9 @@ O motor reavalia as dependências após cada rodada de correções. A revisão c
 
 A seção **Causas-raiz e impacto** agrupa os erros que decorrem de uma mesma dependência. Clique no objeto responsável para consultar os registros relacionados, os erros dependentes e a comparação com o NetBox.
 
-Nas correspondências identificadas, a ferramenta oferece **Associar a este objeto** para reutilizar o registro escolhido e **Preparar atualização** para selecionar os campos que serão alterados. Os valores atuais e propostos aparecem na comparação. Correspondências ambíguas exigem a escolha do candidato correto. Um objeto previsto no próprio plano pode ser reutilizado por registros duplicados de origem.
+Nas correspondências identificadas, use **Associar e manter dados do NetBox** para reutilizar o registro escolhido. Para preparar alterações, selecione os campos e clique em **Atualizar campos no NetBox**. Os valores atuais e propostos aparecem na comparação. Correspondências ambíguas exigem a escolha do candidato correto. Um objeto previsto no próprio plano pode ser reutilizado por registros duplicados de origem.
 
-O botão **Preparar atualizações** aplica uma resolução ao conjunto filtrado de correspondências únicas, usando os campos conflitantes ou os valores preenchidos na origem. A coluna **A atualizar** contabiliza as alterações propostas. Revise as resoluções antes de iniciar a migração. A execução confirma que os campos atuais e os valores propostos permanecem compatíveis com a revisão antes de enviar o PATCH.
+O botão **Revisar em lote** agrupa as correspondências únicas dos registros filtrados. Selecione os objetos e os campos que deseja atualizar ou associe os objetos mantendo os dados atuais. A coluna **A atualizar** contabiliza as alterações propostas.
 
 ### IPs duplicados em sub-redes com máscaras diferentes
 

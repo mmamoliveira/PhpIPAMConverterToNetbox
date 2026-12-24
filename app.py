@@ -1,6 +1,7 @@
 from contextlib import ExitStack
 from collections import Counter, defaultdict
 import ipaddress
+import os
 from pathlib import Path
 import secrets
 import subprocess
@@ -50,7 +51,7 @@ def phpipam_tls_verify(config, url, verify):
     bundle = config.get("PHPIPAM_CA_BUNDLE")
     if not verify or urlsplit(url).scheme != "https" or not bundle:
         return verify
-    path = (CONFIG_FILE.parent / bundle).resolve()
+    path = Path(os.environ.get('IPAM_DOCKER_CA') or CONFIG_FILE.parent / bundle).resolve()
     if not path.is_file():
         raise MigrationError("O certificado PHPIPAM_CA_BUNDLE configurado no .env.migrator não foi encontrado.")
     return str(path)
