@@ -6,7 +6,7 @@ from migration import DEFAULT_AUTOMATIC_RULES, ENDPOINTS, apply_automatic_rules,
 class Source:
     def snapshot(self):
         return {
-            "customers": [{"id": 16, "title": "LOGICAL IT", "note": "Source note"}],
+            "customers": [{"id": 16, "title": "EXAMPLE IT", "note": "Source note"}],
             "sections": [], "domains": [{"id": 1, "name": "DC"}], "vrfs": [],
             "vlans": [
                 {"id": 1, "name": "Primary", "number": 10, "domainId": 1, "customer_id": 16},
@@ -21,7 +21,7 @@ class Source:
 class Target:
     def __init__(self):
         self.data = {endpoint: [] for endpoint in ENDPOINTS.values()}
-        self.data["tenancy/tenants"] = [{"id": 37, "name": "[LOGICAL IT]", "slug": "logical-it", "comments": "Keep this note"}]
+        self.data["tenancy/tenants"] = [{"id": 37, "name": "[EXAMPLE IT]", "slug": "example-it", "comments": "Keep this note"}]
         self.actions = []
 
     def records(self, endpoint):
@@ -46,7 +46,7 @@ class ResolutionTest(unittest.TestCase):
             def snapshot(self):
                 data = super().snapshot()
                 data['customers'] = []
-                data['vrfs'] = [{'id':1, 'name':'VRF', 'rd':'FGT_MANDIC-CAMPINAS_CORE:1'}]
+                data['vrfs'] = [{'id':1, 'name':'VRF', 'rd':'EXAMPLE_ROUTER-REGION_CORE:1'}]
                 data['vlans'][0].pop('customer_id')
                 data['vlans'][1] = {'id':2, 'name':'Primary', 'number':11, 'domainId':1}
                 data['subnets'][0] = {'id':1, 'subnet':'10.10.0.0', 'mask':24, 'vlanId':2, 'vrfId':1}
@@ -165,7 +165,7 @@ class ResolutionTest(unittest.TestCase):
         class InvalidSource(Source):
             def snapshot(self):
                 data = super().snapshot()
-                data['vrfs'] = [{'id': 1, 'name': 'VRF', 'rd': 'FGT_MANDIC-CAMPINAS_CORE:1'}]
+                data['vrfs'] = [{'id': 1, 'name': 'VRF', 'rd': 'EXAMPLE_ROUTER-REGION_CORE:1'}]
                 data['vlans'][0]['name'] = 'Primary|' * 10
                 data['vlans'] = data['vlans'][:1]
                 data['subnets'][0].update(vlanId=1, vrfId=1)
@@ -181,7 +181,7 @@ class ResolutionTest(unittest.TestCase):
         allowed = {row['row_id']: row['status'] for row in rows if row['status'] == 'Planejado'}
         migrate(InvalidSource(), target, dry_run=False, resolutions=resolutions, allowed=allowed)
         self.assertIsNone(target.data['vrfs'][0]['rd'])
-        self.assertIn('FGT_MANDIC-CAMPINAS_CORE:1', target.data['vrfs'][0]['description'])
+        self.assertIn('EXAMPLE_ROUTER-REGION_CORE:1', target.data['vrfs'][0]['description'])
         self.assertEqual(target.data['vlans'][0]['name'], 'Primary')
 
     def resolutions(self, action="update"):
@@ -209,11 +209,11 @@ class ResolutionTest(unittest.TestCase):
         customer = next(row for row in rows if row["row_id"] == "customers:16")
         self.assertEqual(customer["status"], "Atualizar")
         self.assertEqual([change["field"] for change in customer["update_changes"]], ["name"])
-        self.assertEqual(target.data["tenancy/tenants"][0]["name"], "[LOGICAL IT]")
+        self.assertEqual(target.data["tenancy/tenants"][0]["name"], "[EXAMPLE IT]")
         allowed = {row["row_id"]: row["status"] for row in rows if row["status"] in ("Planejado", "Vincular", "Atualizar")}
         approved = {customer["row_id"]: {"target_id": 37, "changes": customer["update_changes"]}}
         migrate(Source(), target, dry_run=False, resolutions=self.resolutions(), allowed=allowed, approved_updates=approved)
-        self.assertIn(("PATCH", "tenancy/tenants", {"name": "LOGICAL IT"}), target.actions)
+        self.assertIn(("PATCH", "tenancy/tenants", {"name": "EXAMPLE IT"}), target.actions)
         self.assertEqual(target.data["tenancy/tenants"][0]["comments"], "Keep this note")
 
     def test_changed_target_during_execution_requires_review(self):
