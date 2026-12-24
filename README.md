@@ -28,11 +28,26 @@ O comando `--check` identifica o sistema operacional, verifica as portas locais 
 |---|---|
 | Sem opção | Usa a primeira porta livre entre 5000 e 5099. Se o migrador já estiver ativo, reutiliza a porta atual. |
 | `--port 5050` | Solicita exatamente a porta 5050. Se estiver ocupada, o setup informa o conflito e encerra. |
+| `--bind 192.168.15.57` | Publica também no IPv4 indicado do host. O setup verifica a porta nos dois endereços. |
 | `--config caminho/.env.migrator` | Monta um arquivo de configuração específico em modo somente leitura. |
 | `--lab` | Conecta o migrador à rede do laboratório Docker já iniciado. |
 | `--stop` | Para o container do migrador. Exporte as decisões antes de parar, pois o plano da sessão fica em memória. |
 
-O acesso é publicado somente em `127.0.0.1`. Por exemplo, se 5000 e 5001 estiverem ocupadas, a próxima porta livre poderá ser `http://127.0.0.1:5002`, encaminhada para a porta 5000 do container. Para atualizar a imagem depois de alterar o código, execute o setup com `--stop` e depois sem opções.
+Por padrão, o primeiro início publica em `127.0.0.1`. Para atualizar a imagem ou mudar os endereços, exporte as decisões, aguarde o fim das operações e execute o setup com `--stop`. Depois, inicie novamente com as opções desejadas.
+
+### Acessar pela rede local
+
+No host Docker, consulte o IPv4 da interface de rede com `ipconfig` no Windows ou `ip -4 addr` no Linux. Substitua o IP e a porta do exemplo pelos valores do seu ambiente.
+
+```powershell
+py -3 setup.py --bind 192.168.15.57 --port 5002
+```
+
+```sh
+python3 setup.py --bind 192.168.15.57 --port 5002
+```
+
+Na outra máquina, abra `http://192.168.15.57:5002`. O host também pode usar `http://127.0.0.1:5002`. Se necessário, permita a entrada TCP nessa porta no firewall do host, limitada aos computadores autorizados. Use uma rede confiável, pois a interface permite alterar dados e transmite informações por HTTP. Cada navegador possui sua própria sessão.
 
 ### Conectar ao laboratório local
 

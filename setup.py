@@ -1,5 +1,6 @@
 """Install and run the migrator container on Windows or Linux using Docker CLI."""
 import argparse
+import ipaddress
 import json
 import os
 import platform
@@ -20,6 +21,7 @@ LABEL = "io.ipam-migrator.managed"
 LAB_NETWORK = "ipam-migration-lab_default"
 LAB_PORTS = {8010: "NetBox", 8011: "phpIPAM HTTP", 8443: "phpIPAM HTTPS"}
 INTERNAL_PORT = 5000
+LOOPBACK = "127.0.0.1"
 
 
 def docker(*args, capture=True):
@@ -30,24 +32,24 @@ def docker(*args, capture=True):
     return result.stdout.strip() if capture else ""
 
 
-def available(port):
+def available(port, address=LOOPBACK):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         if os.name == "nt":
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         try:
-            probe.bind(("127.0.0.1", port))
+            probe.bind((address, port))
             return True
         except OSError:
             return False
 
 
-def select_port(requested=None):
+def select_port(requested=None, addresses=(LOOPBACK,)):
     if requested is not None:
-        if not available(requested):
+        if not all(available(requested, address) for address in addresses):
             raise RuntimeError(f"Porta {requested} ocupada ou indisponível. Escolha outra com --port.")
         return requested
     for port in range(5000, 5100):
-        if available(port):
+        if all(available(port, address) for address in addresses):
             return port
     raise RuntimeError("Nenhuma porta livre entre 5000 e 5099. Informe outra com --port.")
 
@@ -63,8 +65,9 @@ def existing_container():
     state = docker("inspect", "--format", "{{.State.Status}}", output)
     if state != "running":
         raise RuntimeError(f"O container {CONTAINER} está em estado {state}. Verifique com docker ps -a.")
-    return int(docker("inspect", "--format",
-                      '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}', output))
+    ports = json.loads(docker("inspect", "--format", "{{json .NetworkSettings.Ports}}", output))
+    bindings = ports[f"{INTERNAL_PORT}/tcp"]
+    return int(bindings[0]["HostPort"]), {item["HostIp"] for item in bindings}
 
 
 def configuration(path):
@@ -114,8 +117,8 @@ def mounts(config, settings):
     return args
 
 
-def wait_ready(port):
-    url = f"http://127.0.0.1:{port}/operation-status"
+def wait_ready(port, address=LOOPBACK):
+    url = f"http://{address}:{port}/operation-status"
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
@@ -131,6 +134,7 @@ def wait_ready(port):
 def main():
     parser = argparse.ArgumentParser(description="Setup Docker do migrador phpIPAM → NetBox")
     parser.add_argument("--port", type=int, help="porta local desejada, sem troca automática")
+    parser.add_argument("--bind", type=ipaddress.IPv4Address, help="IPv4 local adicional para acesso pela rede")
     parser.add_argument("--lab", action="store_true", help="conectar ao laboratório Docker já iniciado")
     parser.add_argument("--config", type=Path, default=ROOT / ".env.migrator", help="arquivo de conexões")
     actions = parser.add_mutually_exclusive_group()
@@ -149,6 +153,14 @@ def main():
             docker("stop", CONTAINER)
         print("Migrador parado.")
         return
+    existing, published = existing or (None, set())
+    addresses = {LOOPBACK}
+    if args.bind is not None:
+        if args.bind.is_unspecified or args.bind.is_multicast or args.bind.is_reserved:
+            parser.error("Informe o IPv4 da interface de rede do host.")
+        addresses.add(str(args.bind))
+    elif published:
+        addresses = published
     ports = {5000, 5001, *LAB_PORTS}
     if args.port:
         ports.add(args.port)
@@ -164,8 +176,16 @@ def main():
             print("  " + line)
     if existing and args.port and existing != args.port:
         raise RuntimeError(f"O migrador já está na porta {existing}. Use --stop antes de trocar a porta.")
-    port = existing or select_port(args.port)
-    print(f"Migrador: 127.0.0.1:{port} → container:{INTERNAL_PORT}/tcp", flush=True)
+    port = existing or select_port(args.port, addresses)
+    for address in sorted(addresses):
+        print(f"Migrador: {address}:{port} → container:{INTERNAL_PORT}/tcp", flush=True)
+        if address not in published and not available(port, address):
+            raise RuntimeError(f"{address}:{port} indisponível. Confira o IP do host e a porta.")
+    if existing and addresses != published:
+        print("Para mudar a publicação, exporte as decisões e execute --stop antes de iniciar novamente.")
+        if args.check:
+            return
+        raise RuntimeError("A publicação atual usa outros endereços.")
     if existing:
         print("Container já iniciado.")
     else:
@@ -182,13 +202,16 @@ def main():
             print("Informe as conexões pela tela inicial ou crie .env.migrator a partir do modelo.")
         if not args.check:
             docker("build", "-t", IMAGE, ".", capture=False)
-            if not available(port):
+            if not all(available(port, address) for address in addresses):
                 raise RuntimeError(f"A porta {port} ficou ocupada durante a construção. Execute o setup novamente.")
+            for address in sorted(addresses):
+                options.extend(["--publish", f"{address}:{port}:{INTERNAL_PORT}"])
             docker("run", "--detach", "--rm", "--name", CONTAINER, "--label", f"{LABEL}=1",
-                   "--publish", f"127.0.0.1:{port}:{INTERNAL_PORT}", *options, IMAGE)
+                   *options, IMAGE)
     if not args.check:
-        wait_ready(port)
-        print(f"Migrador disponível em http://127.0.0.1:{port}")
+        for address in sorted(addresses):
+            wait_ready(port, address)
+            print(f"Migrador disponível em http://{address}:{port}")
 
 
 if __name__ == "__main__":
